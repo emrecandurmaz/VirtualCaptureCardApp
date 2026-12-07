@@ -1,0 +1,60 @@
+name: Build Single-File Virtual Capture Card App
+
+on:
+  push:
+    tags:
+      - 'v*'
+
+permissions:
+  contents: write
+
+jobs:
+  build-and-release:
+    runs-on: windows-latest
+    steps:
+      - name: Checkout Repository
+        uses: actions/checkout@v4
+
+      - name: Setup MSBuild
+        uses: microsoft/setup-msbuild@v2
+
+      - name: Setup NuGet
+        uses: NuGet/setup-nuget@v2
+
+      - name: Setup .NET 8 SDK
+        uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '8.0.x'
+
+      - name: Restore WDK NuGet Packages
+        run: nuget restore .\packages.config -PackagesDirectory .\packages
+
+      - name: Build Kernel Driver (x64 Release)
+        run: msbuild .\driver\VirtualCaptureCard.vcxproj /p:Configuration=Release /p:Platform=x64
+
+      - name: Sign Driver and Copy to App Resources
+        shell: pwsh
+        run: |
+          $DriverOut = ".\app\driver_files"
+          New-Item -ItemType Directory -Force -Path $DriverOut | Out-Null
+          Copy-Item ".\driver\x64\Release\VirtualCaptureCard.sys" -Destination $DriverOut -Force
+          Copy-Item ".\driver\VirtualCaptureCard.inf" -Destination $DriverOut -Force
+
+          $cert = New-SelfSignedCertificate -Type CodeSigningCert -Subject "CN=VirtualCaptureCardTest" -CertStoreLocation "Cert:\CurrentUser\My"
+          $pwd = ConvertTo-SecureString -String "TestCertPass123!" -Force -AsPlainText
+          Export-PfxCertificate -Cert $cert -FilePath ".\testcert.pfx" -Password $pwd
+
+          $Inf2Cat = (Get-ChildItem ".\packages\Microsoft.Windows.WDK.x64*" -Recurse -Filter "inf2cat.exe" | Select-Object -First 1).FullName
+          $SignTool = (Get-ChildItem ".\packages\Microsoft.Windows.SDK.CPP.x64*" -Recurse -Filter "signtool.exe" | Where-Object { $_.FullName -match "\\x64\\" } | Select-Object -First 1).FullName
+
+          & $Inf2Cat /driver:$DriverOut /os:10_VB_X64
+          & $SignTool sign /f ".\testcert.pfx" /p "TestCertPass123!" /fd SHA256 "$DriverOut\VirtualCaptureCard.sys" "$DriverOut\VirtualCaptureCard.cat"
+
+      - name: Publish Single-File Desktop App (.exe)
+        run: |
+          dotnet publish .\app\VirtualCaptureCardApp.csproj -c Release -r win-x64 --self-contained true -p:PublishSingleFile=true -p:IncludeNativeLibrariesForSelfExtract=true -o .\publish
+
+      - name: Create GitHub Release
+        uses: softprops/action-gh-release@v2
+        with:
+          files: .\publish\VirtualCaptureCardApp.exe

@@ -1,0 +1,15 @@
+packages/
+publish/
+bin/
+obj/
+x64/
+driver/x64/
+app/bin/
+app/obj/
+app/driver_files/*
+*.sys
+*.cat
+*.pfx
+*.cer
+*.user
+.vs/
