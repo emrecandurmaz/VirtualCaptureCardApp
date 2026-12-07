@@ -54,7 +54,7 @@ jobs:
           $Inf2Cat = (Get-ChildItem ".\packages\Microsoft.Windows.WDK.x64*" -Recurse -Filter "inf2cat.exe" | Select-Object -First 1).FullName
           $SignTool = (Get-ChildItem ".\packages\Microsoft.Windows.SDK.CPP.x64*" -Recurse -Filter "signtool.exe" | Where-Object { $_.FullName -match "\\x64\\" } | Select-Object -First 1).FullName
 
-          & $Inf2Cat /driver:$DriverOut /os:10_X64
+          $FullDriverOut = (Resolve-Path $DriverOut).Path; & $Inf2Cat /driver:$FullDriverOut /os:10_X64
           if ($LASTEXITCODE -ne 0) { throw "Inf2Cat failed" }
 
           & $SignTool sign /f ".\testcert.pfx" /p "TestCertPass123!" /fd SHA256 "$DriverOut\VirtualCaptureCard.sys" "$DriverOut\VirtualCaptureCard.cat"
