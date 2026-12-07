@@ -1,9 +1,12 @@
-using System;
+﻿using System;
+using System.ComponentModel;
 using System.Diagnostics;
 using System.Drawing;
 using System.IO;
+using System.Linq;
 using System.Reflection;
 using System.Runtime.InteropServices;
+using System.Security.Cryptography.X509Certificates;
 using System.Text;
 using System.Windows.Forms;
 
@@ -11,311 +14,343 @@ namespace VirtualCaptureCardApp
 {
     public class Form1 : Form
     {
-        private NumericUpDown numStorageGb;
-        private NumericUpDown numDeviceCount;
-        private Button btnConfirm;
-        private Button btnRemove;
-        private Label lblStatus;
+        private NumericUpDown numCapacity = null!;
+        private NumericUpDown numCount = null!;
+        private Button btnOk = null!;
+        private Button btnRemoveAll = null!;
+        private Label lblStatus = null!;
 
         private const string HardwareId = "ROOT\\VirtualCaptureCard";
-        private static readonly Guid MediaClassGuid = new Guid("4d36e96c-e325-11ce-bfc1-08002be10318");
-
-        public Form1()
-        {
-            InitializeLayout();
-        }
-
-        private void InitializeLayout()
-        {
-            Text = "Virtual Capture Card Oluşturucu";
-            Size = new Size(420, 260);
-            StartPosition = FormStartPosition.CenterScreen;
-            FormBorderStyle = FormBorderStyle.FixedDialog;
-            MaximizeBox = false;
-
-            Label lblStorage = new Label
-            {
-                Text = "Depolama / Kapasite Etiketi (GB):",
-                Location = new Point(25, 28),
-                AutoSize = true
-            };
-
-            numStorageGb = new NumericUpDown
-            {
-                Location = new Point(240, 25),
-                Width = 130,
-                Minimum = 1,
-                Maximum = 4096,
-                Value = 64
-            };
-
-            Label lblCount = new Label
-            {
-                Text = "Oluşturulacak Kart Sayısı (Adet):",
-                Location = new Point(25, 68),
-                AutoSize = true
-            };
-
-            numDeviceCount = new NumericUpDown
-            {
-                Location = new Point(240, 65),
-                Width = 130,
-                Minimum = 1,
-                Maximum = 16,
-                Value = 1
-            };
-
-            btnConfirm = new Button
-            {
-                Text = "Tamam",
-                Location = new Point(25, 115),
-                Width = 165,
-                Height = 38,
-                BackColor = Color.FromArgb(0, 120, 215),
-                ForeColor = Color.White,
-                FlatStyle = FlatStyle.Flat
-            };
-            btnConfirm.Click += BtnConfirm_Click;
-
-            btnRemove = new Button
-            {
-                Text = "Tümünü Kaldır",
-                Location = new Point(205, 115),
-                Width = 165,
-                Height = 38
-            };
-            btnRemove.Click += BtnRemove_Click;
-
-            lblStatus = new Label
-            {
-                Text = "Hazır. Değerleri girip Tamam'a basın.",
-                Location = new Point(25, 170),
-                Size = new Size(345, 40),
-                ForeColor = Color.DimGray
-            };
-
-            Controls.AddRange(new Control[] { lblStorage, numStorageGb, lblCount, numDeviceCount, btnConfirm, btnRemove, lblStatus });
-        }
-
-        private void BtnConfirm_Click(object sender, EventArgs e)
-        {
-            if (!IsTestSigningEnabled())
-            {
-                var res = MessageBox.Show(
-                    "Çekirdek sürücüsü için Windows Test İmzalama modu kapalı görünüyor.\n\nŞimdi otomatik açılsın mı? (Bilgisayarın yeniden başlatılması gerekir)",
-                    "Test İmzalama Gerekli",
-                    MessageBoxButtons.YesNo,
-                    MessageBoxIcon.Warning);
-
-                if (res == DialogResult.Yes)
-                {
-                    RunCommand("bcdedit.exe", "/set testsigning on");
-                    MessageBox.Show("Test İmzalama açıldı. Lütfen bilgisayarı yeniden başlatıp uygulamayı tekrar çalıştırın.", "Bilgi");
-                }
-                return;
-            }
-
-            try
-            {
-                btnConfirm.Enabled = false;
-                lblStatus.Text = "Sürücü dosyaları hazırlanıyor...";
-                Application.DoEvents();
-
-                string tempDir = Path.Combine(Path.GetTempPath(), "VirtualCaptureCardPkg");
-                Directory.CreateDirectory(tempDir);
-
-                ExtractEmbeddedResource("VirtualCaptureCard.sys", Path.Combine(tempDir, "VirtualCaptureCard.sys"));
-                ExtractEmbeddedResource("VirtualCaptureCard.inf", Path.Combine(tempDir, "VirtualCaptureCard.inf"));
-                ExtractEmbeddedResource("VirtualCaptureCard.cat", Path.Combine(tempDir, "VirtualCaptureCard.cat"));
-
-                string infPath = Path.Combine(tempDir, "VirtualCaptureCard.inf");
-                int storageGb = (int)numStorageGb.Value;
-                int count = (int)numDeviceCount.Value;
-
-                for (int i = 0; i < count; i++)
-                {
-                    lblStatus.Text = $"Sanal capture kart kuruluyor ({i + 1}/{count})...";
-                    Application.DoEvents();
-
-                    string friendlyName = count > 1
-                        ? $"USB HDMI Capture Card ({storageGb} GB) #{i + 1}"
-                        : $"USB HDMI Capture Card ({storageGb} GB)";
-
-                    InstallVirtualDevice(infPath, friendlyName);
-                }
-
-                lblStatus.ForeColor = Color.DarkGreen;
-                lblStatus.Text = $"{count} adet sanal capture kart ({storageGb} GB) başarıyla tanımlandı!";
-                MessageBox.Show("İşlem tamamlandı! Aygıt Yöneticisi ve tüm uygulamalarda aktif olarak görebilirsiniz.", "Başarılı", MessageBoxButtons.OK, MessageBoxIcon.Information);
-            }
-            catch (Exception ex)
-            {
-                lblStatus.ForeColor = Color.DarkRed;
-                lblStatus.Text = "Hata: " + ex.Message;
-                MessageBox.Show("Kurulum hatası:\n" + ex.Message, "Hata", MessageBoxButtons.OK, MessageBoxIcon.Error);
-            }
-            finally
-            {
-                btnConfirm.Enabled = true;
-            }
-        }
-
-        private void BtnRemove_Click(object sender, EventArgs e)
-        {
-            try
-            {
-                int removed = RemoveAllVirtualDevices();
-                lblStatus.ForeColor = Color.DimGray;
-                lblStatus.Text = $"{removed} adet sanal capture kart sistemden kaldırıldı.";
-            }
-            catch (Exception ex)
-            {
-                MessageBox.Show("Kaldırma hatası: " + ex.Message);
-            }
-        }
-
-        private void ExtractEmbeddedResource(string fileName, string outputPath)
-        {
-            var assembly = Assembly.GetExecutingAssembly();
-            foreach (string resName in assembly.GetManifestResourceNames())
-            {
-                if (resName.EndsWith(fileName, StringComparison.OrdinalIgnoreCase))
-                {
-                    using (Stream stream = assembly.GetManifestResourceStream(resName))
-                    using (FileStream fs = new FileStream(outputPath, FileMode.Create, FileAccess.Write))
-                    {
-                        stream.CopyTo(fs);
-                    }
-                    return;
-                }
-            }
-            throw new FileNotFoundException($"Gömülü kaynak bulunamadı: {fileName}");
-        }
-
-        private bool IsTestSigningEnabled()
-        {
-            string output = RunCommand("bcdedit.exe", "/enum {current}");
-            return output.IndexOf("testsigning", StringComparison.OrdinalIgnoreCase) >= 0 &&
-                   output.IndexOf("Yes", StringComparison.OrdinalIgnoreCase) >= 0;
-        }
-
-        private string RunCommand(string fileName, string args)
-        {
-            var psi = new ProcessStartInfo(fileName, args)
-            {
-                RedirectStandardOutput = true,
-                UseShellExecute = false,
-                CreateNoWindow = true
-            };
-            using (var proc = Process.Start(psi))
-            {
-                string output = proc.StandardOutput.ReadToEnd();
-                proc.WaitForExit();
-                return output;
-            }
-        }
-
-        private void InstallVirtualDevice(string infPath, string friendlyName)
-        {
-            Guid classGuid = MediaClassGuid;
-            IntPtr devInfoSet = SetupDiCreateDeviceInfoList(ref classGuid, IntPtr.Zero);
-            if (devInfoSet == new IntPtr(-1))
-                throw new Exception("SetupDiCreateDeviceInfoList başarısız: " + Marshal.GetLastWin32Error());
-
-            try
-            {
-                SP_DEVINFO_DATA devInfoData = new SP_DEVINFO_DATA();
-                devInfoData.cbSize = Marshal.SizeOf(typeof(SP_DEVINFO_DATA));
-
-                if (!SetupDiCreateDeviceInfoW(devInfoSet, "MEDIA", ref classGuid, friendlyName, IntPtr.Zero, 0x00000002, ref devInfoData))
-                    throw new Exception("SetupDiCreateDeviceInfoW başarısız: " + Marshal.GetLastWin32Error());
-
-                byte[] hwIdBytes = Encoding.Unicode.GetBytes(HardwareId + "\0\0");
-                if (!SetupDiSetDeviceRegistryPropertyW(devInfoSet, ref devInfoData, 0x00000001, hwIdBytes, hwIdBytes.Length))
-                    throw new Exception("HardwareID atanamadı: " + Marshal.GetLastWin32Error());
-
-                if (!SetupDiCallClassInstaller(0x00000019, devInfoSet, ref devInfoData))
-                    throw new Exception("Aygıt kaydedilemedi: " + Marshal.GetLastWin32Error());
-
-                if (!UpdateDriverForPlugAndPlayDevicesW(IntPtr.Zero, HardwareId, infPath, 0x00000001, out _))
-                    throw new Exception("Sürücü bağlanamadı (Kod: " + Marshal.GetLastWin32Error() + ")");
-
-                byte[] nameBytes = Encoding.Unicode.GetBytes(friendlyName + "\0");
-                SetupDiSetDeviceRegistryPropertyW(devInfoSet, ref devInfoData, 0x0000000C, nameBytes, nameBytes.Length);
-            }
-            finally
-            {
-                SetupDiDestroyDeviceInfoList(devInfoSet);
-            }
-        }
-
-        private int RemoveAllVirtualDevices()
-        {
-            Guid classGuid = MediaClassGuid;
-            IntPtr devInfoSet = SetupDiGetClassDevsW(ref classGuid, "ROOT", IntPtr.Zero, 0x00000002);
-            if (devInfoSet == new IntPtr(-1)) return 0;
-
-            int removedCount = 0;
-            try
-            {
-                SP_DEVINFO_DATA devInfoData = new SP_DEVINFO_DATA();
-                devInfoData.cbSize = Marshal.SizeOf(typeof(SP_DEVINFO_DATA));
-
-                for (uint i = 0; SetupDiEnumDeviceInfo(devInfoSet, i, ref devInfoData); i++)
-                {
-                    byte[] buffer = new byte[512];
-                    if (SetupDiGetDeviceRegistryPropertyW(devInfoSet, ref devInfoData, 0x00000001, out _, buffer, buffer.Length, out _))
-                    {
-                        string hwId = Encoding.Unicode.GetString(buffer).TrimEnd('\0');
-                        if (hwId.IndexOf(HardwareId, StringComparison.OrdinalIgnoreCase) >= 0)
-                        {
-                            if (SetupDiCallClassInstaller(0x00000005, devInfoSet, ref devInfoData))
-                                removedCount++;
-                        }
-                    }
-                }
-            }
-            finally
-            {
-                SetupDiDestroyDeviceInfoList(devInfoSet);
-            }
-            return removedCount;
-        }
+        private const uint DICD_GENERATE_ID = 0x00000001;
+        private const uint SPDRP_HARDWAREID = 0x00000001;
+        private const uint DIF_REMOVE = 0x00000005;
+        private const uint DIF_REGISTERDEVICE = 0x00000019;
+        private const uint DIGCF_ALLCLASSES = 0x00000004;
+        private const uint INSTALLFLAG_FORCE = 0x00000001;
 
         [StructLayout(LayoutKind.Sequential)]
         private struct SP_DEVINFO_DATA
         {
-            public int cbSize;
+            public uint cbSize;
             public Guid ClassGuid;
             public uint DevInst;
             public IntPtr Reserved;
         }
 
-        [DllImport("setupapi.dll", SetLastError = true)]
-        private static extern IntPtr SetupDiCreateDeviceInfoList(ref Guid ClassGuid, IntPtr hwndParent);
-
         [DllImport("setupapi.dll", CharSet = CharSet.Unicode, SetLastError = true)]
-        private static extern bool SetupDiCreateDeviceInfoW(IntPtr DeviceInfoSet, string DeviceName, ref Guid ClassGuid, string DeviceDescription, IntPtr hwndParent, uint CreationFlags, ref SP_DEVINFO_DATA DeviceInfoData);
-
-        [DllImport("setupapi.dll", CharSet = CharSet.Unicode, SetLastError = true)]
-        private static extern bool SetupDiSetDeviceRegistryPropertyW(IntPtr DeviceInfoSet, ref SP_DEVINFO_DATA DeviceInfoData, uint Property, byte[] PropertyBuffer, int PropertyBufferSize);
-
-        [DllImport("setupapi.dll", SetLastError = true)]
-        private static extern bool SetupDiCallClassInstaller(uint InstallFunction, IntPtr DeviceInfoSet, ref SP_DEVINFO_DATA DeviceInfoData);
-
-        [DllImport("newdev.dll", CharSet = CharSet.Unicode, SetLastError = true)]
-        private static extern bool UpdateDriverForPlugAndPlayDevicesW(IntPtr hwndParent, string HardwareId, string FullInfPath, uint InstallFlags, out bool bRebootRequired);
-
-        [DllImport("setupapi.dll", CharSet = CharSet.Unicode, SetLastError = true)]
-        private static extern IntPtr SetupDiGetClassDevsW(ref Guid ClassGuid, string Enumerator, IntPtr hwndParent, uint Flags);
+        private static extern bool SetupDiGetINFClassW(
+            string InfName,
+            ref Guid ClassGuid,
+            StringBuilder ClassName,
+            uint ClassNameSize,
+            out uint RequiredSize);
 
         [DllImport("setupapi.dll", SetLastError = true)]
-        private static extern bool SetupDiEnumDeviceInfo(IntPtr DeviceInfoSet, uint MemberIndex, ref SP_DEVINFO_DATA DeviceInfoData);
+        private static extern IntPtr SetupDiCreateDeviceInfoList(
+            ref Guid ClassGuid,
+            IntPtr hwndParent);
 
         [DllImport("setupapi.dll", CharSet = CharSet.Unicode, SetLastError = true)]
-        private static extern bool SetupDiGetDeviceRegistryPropertyW(IntPtr DeviceInfoSet, ref SP_DEVINFO_DATA DeviceInfoData, uint Property, out uint PropertyRegDataType, byte[] PropertyBuffer, int PropertyBufferSize, out int RequiredSize);
+        private static extern bool SetupDiCreateDeviceInfoW(
+            IntPtr DeviceInfoSet,
+            string DeviceName,
+            ref Guid ClassGuid,
+            string? DeviceDescription,
+            IntPtr hwndParent,
+            uint CreationFlags,
+            ref SP_DEVINFO_DATA DeviceInfoData);
+
+        [DllImport("setupapi.dll", CharSet = CharSet.Unicode, SetLastError = true)]
+        private static extern bool SetupDiSetDeviceRegistryPropertyW(
+            IntPtr DeviceInfoSet,
+            ref SP_DEVINFO_DATA DeviceInfoData,
+            uint Property,
+            byte[] PropertyBuffer,
+            uint PropertyBufferSize);
+
+        [DllImport("setupapi.dll", SetLastError = true)]
+        private static extern bool SetupDiCallClassInstaller(
+            uint InstallFunction,
+            IntPtr DeviceInfoSet,
+            ref SP_DEVINFO_DATA DeviceInfoData);
 
         [DllImport("setupapi.dll", SetLastError = true)]
         private static extern bool SetupDiDestroyDeviceInfoList(IntPtr DeviceInfoSet);
+
+        [DllImport("setupapi.dll", CharSet = CharSet.Unicode, SetLastError = true)]
+        private static extern IntPtr SetupDiGetClassDevsW(
+            IntPtr ClassGuid,
+            string? Enumerator,
+            IntPtr hwndParent,
+            uint Flags);
+
+        [DllImport("setupapi.dll", SetLastError = true)]
+        private static extern bool SetupDiEnumDeviceInfo(
+            IntPtr DeviceInfoSet,
+            uint MemberIndex,
+            ref SP_DEVINFO_DATA DeviceInfoData);
+
+        [DllImport("setupapi.dll", CharSet = CharSet.Unicode, SetLastError = true)]
+        private static extern bool SetupDiGetDeviceRegistryPropertyW(
+            IntPtr DeviceInfoSet,
+            ref SP_DEVINFO_DATA DeviceInfoData,
+            uint Property,
+            out uint PropertyRegDataType,
+            byte[]? PropertyBuffer,
+            uint PropertyBufferSize,
+            out uint RequiredSize);
+
+        [DllImport("newdev.dll", CharSet = CharSet.Unicode, SetLastError = true)]
+        private static extern bool UpdateDriverForPlugAndPlayDevicesW(
+            IntPtr hwndParent,
+            string HardwareId,
+            string FullInfPath,
+            uint InstallFlags,
+            out bool bRebootRequired);
+
+        public Form1()
+        {
+            InitializeUi();
+            Shown += (_, _) => CheckTestSigningOnStartup();
+        }
+
+        private void InitializeUi()
+        {
+            Text = "Virtual Capture Card Oluşturucu";
+            Size = new Size(430, 240);
+            FormBorderStyle = FormBorderStyle.FixedDialog;
+            MaximizeBox = false;
+            StartPosition = FormStartPosition.CenterScreen;
+
+            var lblCap = new Label { Text = "Depolama / Kapasite Etiketi (GB):", Location = new Point(20, 24), AutoSize = true };
+            numCapacity = new NumericUpDown { Location = new Point(240, 20), Width = 140, Minimum = 1, Maximum = 4096, Value = 1 };
+
+            var lblCnt = new Label { Text = "Oluşturulacak Kart Sayısı:", Location = new Point(20, 64), AutoSize = true };
+            numCount = new NumericUpDown { Location = new Point(240, 60), Width = 140, Minimum = 1, Maximum = 8, Value = 1 };
+
+            btnOk = new Button { Text = "Tamam", Location = new Point(20, 108), Width = 170, Height = 34 };
+            btnOk.Click += BtnOk_Click;
+
+            btnRemoveAll = new Button { Text = "Tümünü Kaldır", Location = new Point(210, 108), Width = 170, Height = 34 };
+            btnRemoveAll.Click += BtnRemoveAll_Click;
+
+            lblStatus = new Label { Text = "Hazır.", Location = new Point(20, 158), Size = new Size(360, 35), ForeColor = Color.DimGray };
+
+            Controls.AddRange(new Control[] { lblCap, numCapacity, lblCnt, numCount, btnOk, btnRemoveAll, lblStatus });
+        }
+
+        private void CheckTestSigningOnStartup()
+        {
+            try
+            {
+                var psi = new ProcessStartInfo("bcdedit", "/enum {current}")
+                {
+                    RedirectStandardOutput = true,
+                    UseShellExecute = false,
+                    CreateNoWindow = true
+                };
+                using var proc = Process.Start(psi);
+                string output = proc?.StandardOutput.ReadToEnd() ?? "";
+                proc?.WaitForExit();
+
+                bool enabled = output.Split(new[] { '\r', '\n' }, StringSplitOptions.RemoveEmptyEntries)
+                    .Any(l => l.Contains("testsigning", StringComparison.OrdinalIgnoreCase) &&
+                              l.Contains("Yes", StringComparison.OrdinalIgnoreCase));
+
+                if (!enabled)
+                {
+                    var res = MessageBox.Show(
+                        "Sürücünün yüklenebilmesi için Windows Test İmzalama (Test Signing) modu aktif olmalıdır.\nŞimdi etkinleştirilsin mi?",
+                        "Test İmzalama Gerekli",
+                        MessageBoxButtons.YesNo,
+                        MessageBoxIcon.Warning);
+
+                    if (res == DialogResult.Yes)
+                    {
+                        Process.Start(new ProcessStartInfo("bcdedit", "/set testsigning on")
+                        {
+                            UseShellExecute = false,
+                            CreateNoWindow = true
+                        })?.WaitForExit();
+                    }
+                }
+            }
+            catch { }
+        }
+
+        private string ExtractDriverFiles()
+        {
+            string tempDir = Path.Combine(Path.GetTempPath(), "VirtualCaptureCardDriver");
+            Directory.CreateDirectory(tempDir);
+
+            var asm = Assembly.GetExecutingAssembly();
+            string[] resources = asm.GetManifestResourceNames();
+
+            foreach (string fileName in new[] { "VirtualCaptureCard.sys", "VirtualCaptureCard.inf", "VirtualCaptureCard.cat" })
+            {
+                string? resName = resources.FirstOrDefault(r => r.EndsWith(fileName, StringComparison.OrdinalIgnoreCase));
+                if (resName == null)
+                    throw new FileNotFoundException($"Gömülü sürücü dosyası bulunamadı: {fileName}");
+
+                using Stream s = asm.GetManifestResourceStream(resName)!;
+                using FileStream fs = File.Create(Path.Combine(tempDir, fileName));
+                s.CopyTo(fs);
+            }
+
+            return tempDir;
+        }
+
+        private void InstallTestCertificate(string catPath)
+        {
+#pragma warning disable SYSLIB0057
+            var baseCert = X509Certificate.CreateFromSignedFile(catPath);
+#pragma warning restore SYSLIB0057
+            using var cert = new X509Certificate2(baseCert);
+
+            foreach (var storeName in new[] { StoreName.Root, StoreName.TrustedPublisher })
+            {
+                using var store = new X509Store(storeName, StoreLocation.LocalMachine);
+                store.Open(OpenFlags.ReadWrite);
+                if (!store.Certificates.Contains(cert))
+                {
+                    store.Add(cert);
+                }
+            }
+        }
+
+        private void InstallSingleCaptureCard(string infPath)
+        {
+            Guid classGuid = Guid.Empty;
+            var className = new StringBuilder(64);
+            if (!SetupDiGetINFClassW(infPath, ref classGuid, className, (uint)className.Capacity, out _))
+            {
+                int err = Marshal.GetLastWin32Error();
+                throw new Exception($"SetupDiGetINFClassW başarısız: {err} (0x{err:X8})");
+            }
+
+            IntPtr devInfoSet = SetupDiCreateDeviceInfoList(ref classGuid, IntPtr.Zero);
+            if (devInfoSet == new IntPtr(-1))
+            {
+                int err = Marshal.GetLastWin32Error();
+                throw new Exception($"SetupDiCreateDeviceInfoList başarısız: {err} (0x{err:X8})");
+            }
+
+            try
+            {
+                var devInfoData = new SP_DEVINFO_DATA { cbSize = (uint)Marshal.SizeOf<SP_DEVINFO_DATA>() };
+
+                if (!SetupDiCreateDeviceInfoW(devInfoSet, className.ToString(), ref classGuid, null, IntPtr.Zero, DICD_GENERATE_ID, ref devInfoData))
+                {
+                    int err = Marshal.GetLastWin32Error();
+                    throw new Exception($"SetupDiCreateDeviceInfoW başarısız: {err} (0x{err:X8})");
+                }
+
+                byte[] hwIdBytes = Encoding.Unicode.GetBytes(HardwareId + "\0\0");
+                if (!SetupDiSetDeviceRegistryPropertyW(devInfoSet, ref devInfoData, SPDRP_HARDWAREID, hwIdBytes, (uint)hwIdBytes.Length))
+                {
+                    int err = Marshal.GetLastWin32Error();
+                    throw new Exception($"SetupDiSetDeviceRegistryPropertyW başarısız: {err} (0x{err:X8})");
+                }
+
+                if (!SetupDiCallClassInstaller(DIF_REGISTERDEVICE, devInfoSet, ref devInfoData))
+                {
+                    int err = Marshal.GetLastWin32Error();
+                    throw new Exception($"DIF_REGISTERDEVICE başarısız: {err} (0x{err:X8})");
+                }
+
+                if (!UpdateDriverForPlugAndPlayDevicesW(IntPtr.Zero, HardwareId, infPath, INSTALLFLAG_FORCE, out _))
+                {
+                    int err = Marshal.GetLastWin32Error();
+                    SetupDiCallClassInstaller(DIF_REMOVE, devInfoSet, ref devInfoData);
+                    throw new Exception($"Sürücü yükleme başarısız: {err} (0x{err:X8})");
+                }
+            }
+            finally
+            {
+                SetupDiDestroyDeviceInfoList(devInfoSet);
+            }
+        }
+
+        private void BtnOk_Click(object? sender, EventArgs e)
+        {
+            btnOk.Enabled = false;
+            btnRemoveAll.Enabled = false;
+            lblStatus.ForeColor = Color.DarkBlue;
+            lblStatus.Text = "Sürücü hazırlanıyor ve aygıt oluşturuluyor...";
+            Application.DoEvents();
+
+            try
+            {
+                string driverDir = ExtractDriverFiles();
+                string infPath = Path.Combine(driverDir, "VirtualCaptureCard.inf");
+                string catPath = Path.Combine(driverDir, "VirtualCaptureCard.cat");
+
+                InstallTestCertificate(catPath);
+
+                int count = (int)numCount.Value;
+                for (int i = 0; i < count; i++)
+                {
+                    InstallSingleCaptureCard(infPath);
+                }
+
+                lblStatus.ForeColor = Color.DarkGreen;
+                lblStatus.Text = $"{count} adet USB HDMI Capture Card ({numCapacity.Value} GB) başarıyla tanımlandı!";
+            }
+            catch (Exception ex)
+            {
+                lblStatus.ForeColor = Color.DarkRed;
+                lblStatus.Text = "Kurulum başarısız.";
+                MessageBox.Show($"Kurulum hatası:\n{ex.Message}", "Hata", MessageBoxButtons.OK, MessageBoxIcon.Error);
+            }
+            finally
+            {
+                btnOk.Enabled = true;
+                btnRemoveAll.Enabled = true;
+            }
+        }
+
+        private void BtnRemoveAll_Click(object? sender, EventArgs e)
+        {
+            try
+            {
+                IntPtr devInfoSet = SetupDiGetClassDevsW(IntPtr.Zero, "ROOT", IntPtr.Zero, DIGCF_ALLCLASSES);
+                if (devInfoSet == new IntPtr(-1)) return;
+
+                int removed = 0;
+                try
+                {
+                    uint index = 0;
+                    var devInfoData = new SP_DEVINFO_DATA { cbSize = (uint)Marshal.SizeOf<SP_DEVINFO_DATA>() };
+
+                    while (SetupDiEnumDeviceInfo(devInfoSet, index++, ref devInfoData))
+                    {
+                        SetupDiGetDeviceRegistryPropertyW(devInfoSet, ref devInfoData, SPDRP_HARDWAREID, out _, null, 0, out uint reqSize);
+                        if (reqSize == 0) continue;
+
+                        byte[] buf = new byte[reqSize];
+                        if (SetupDiGetDeviceRegistryPropertyW(devInfoSet, ref devInfoData, SPDRP_HARDWAREID, out _, buf, reqSize, out _))
+                        {
+                            string hwIds = Encoding.Unicode.GetString(buf);
+                            if (hwIds.Contains(HardwareId, StringComparison.OrdinalIgnoreCase))
+                            {
+                                if (SetupDiCallClassInstaller(DIF_REMOVE, devInfoSet, ref devInfoData))
+                                    removed++;
+                            }
+                        }
+                    }
+                }
+                finally
+                {
+                    SetupDiDestroyDeviceInfoList(devInfoSet);
+                }
+
+                lblStatus.ForeColor = Color.DarkGreen;
+                lblStatus.Text = $"{removed} adet sanal capture kart kaldırıldı.";
+            }
+            catch (Exception ex)
+            {
+                MessageBox.Show($"Kaldırma hatası:\n{ex.Message}", "Hata", MessageBoxButtons.OK, MessageBoxIcon.Error);
+            }
+        }
     }
 }
