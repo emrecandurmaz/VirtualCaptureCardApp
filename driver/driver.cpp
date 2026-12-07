@@ -45,7 +45,7 @@ const KS_DATARANGE_VIDEO FormatRGB24_720p = {
         D_X * D_Y * 3,
         0,
         STATICGUIDOF(KSDATAFORMAT_TYPE_VIDEO),
-        STATICGUIDOF(KSDATAFORMAT_SUBTYPE_RGB24),
+        { 0xe436eb7d, 0x524f, 0x11ce, { 0x9f, 0x53, 0x00, 0x20, 0xaf, 0x0b, 0xa7, 0x70 } },
         STATICGUIDOF(KSDATAFORMAT_SPECIFIER_VIDEOINFO)
     },
     TRUE,
@@ -128,8 +128,8 @@ DEFINE_KSFILTER_DESCRIPTOR(CaptureFilterDescriptor) {
     &KSNAME_Filter,
     DEFINE_KSFILTER_PIN_DESCRIPTORS(CapturePinDescriptors),
     DEFINE_KSFILTER_CATEGORIES(CaptureCategories),
-    0, nullptr,
-    0, nullptr,
+    DEFINE_KSFILTER_NODE_DESCRIPTORS_NULL,
+    DEFINE_KSFILTER_CONNECTIONS_NULL,
     nullptr
 };
 
