@@ -10,7 +10,7 @@ permissions:
 
 jobs:
   build-and-release:
-    runs-on: windows-latest
+    runs-on: windows-2022
     steps:
       - name: Checkout Repository
         uses: actions/checkout@v4
@@ -27,7 +27,13 @@ jobs:
           dotnet-version: '8.0.x'
 
       - name: Restore WDK NuGet Packages
-        run: nuget restore .\packages.config -PackagesDirectory .\packages
+        shell: pwsh
+        run: |
+          nuget restore .\packages.config -PackagesDirectory .\packages
+          Get-ChildItem ".\packages\Microsoft.Windows.WDK.x64*" -Recurse -Filter "*.17.0.dll" | ForEach-Object {
+            $target = $_.FullName -replace '\.17\.0\.dll$', '.18.0.dll'
+            if (-not (Test-Path $target)) { Copy-Item $_.FullName $target }
+          }
 
       - name: Build Kernel Driver (x64 Release)
         run: msbuild .\driver\VirtualCaptureCard.vcxproj /p:Configuration=Release /p:Platform=x64
@@ -35,6 +41,7 @@ jobs:
       - name: Sign Driver and Copy to App Resources
         shell: pwsh
         run: |
+          $ErrorActionPreference = "Stop"
           $DriverOut = ".\app\driver_files"
           New-Item -ItemType Directory -Force -Path $DriverOut | Out-Null
           Copy-Item ".\driver\x64\Release\VirtualCaptureCard.sys" -Destination $DriverOut -Force
@@ -47,8 +54,11 @@ jobs:
           $Inf2Cat = (Get-ChildItem ".\packages\Microsoft.Windows.WDK.x64*" -Recurse -Filter "inf2cat.exe" | Select-Object -First 1).FullName
           $SignTool = (Get-ChildItem ".\packages\Microsoft.Windows.SDK.CPP.x64*" -Recurse -Filter "signtool.exe" | Where-Object { $_.FullName -match "\\x64\\" } | Select-Object -First 1).FullName
 
-          & $Inf2Cat /driver:$DriverOut /os:10_VB_X64
+          & $Inf2Cat /driver:$DriverOut /os:10_X64
+          if ($LASTEXITCODE -ne 0) { throw "Inf2Cat failed" }
+
           & $SignTool sign /f ".\testcert.pfx" /p "TestCertPass123!" /fd SHA256 "$DriverOut\VirtualCaptureCard.sys" "$DriverOut\VirtualCaptureCard.cat"
+          if ($LASTEXITCODE -ne 0) { throw "SignTool failed" }
 
       - name: Publish Single-File Desktop App (.exe)
         run: |
